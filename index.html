@@ -1,0 +1,651 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cube Dodge</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #050914;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    overflow: hidden;
+}
+
+#game {
+    display: block;
+    width: min(100vw, 1000px);
+    height: min(100vh, 650px);
+    margin: auto;
+    background: #080e20;
+    touch-action: none;
+}
+
+#upload {
+    display: none;
+}
+
+#uploadButton {
+    background: #263650;
+    color: white;
+    border: 1px solid #58749b;
+    padding: 12px 20px;
+    border-radius: 9px;
+    cursor: pointer;
+    margin-top: 10px;
+}
+
+#uploadButton:hover {
+    background: #365477;
+}
+
+</style>
+</head>
+
+<body>
+
+<canvas id="game" width="1000" height="650"></canvas>
+
+<input type="file" id="upload" accept="image/*">
+<button id="uploadButton" style="display:none">Upload player image</button>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const upload = document.getElementById("upload");
+const uploadButton = document.getElementById("uploadButton");
+
+let state = "menu";
+let mode = "Classic";
+
+let player = {
+    x: 480,
+    y: 520,
+    size: 40,
+    speed: 7,
+    color: "#00e676"
+};
+
+let playerImage = null;
+let obstacles = [];
+let particles = [];
+let stars = [];
+
+let score = 0;
+let best = Number(localStorage.getItem("cubeDodgeBest") || 0);
+let frame = 0;
+let difficulty = 1;
+let shake = 0;
+
+let keys = {};
+let pointerDown = false;
+let pointerX = 0;
+
+const colors = [
+    "#00e676",
+    "#00cfff",
+    "#ff3030",
+    "#ffcc00",
+    "#d65cff",
+    "#ffffff",
+    "#ff7800",
+    "#ff55b8"
+];
+
+for (let i = 0; i < 100; i++) {
+    stars.push({
+        x: Math.random() * 1000,
+        y: Math.random() * 650,
+        size: Math.random() * 2 + 0.5,
+        speed: Math.random() * 1.5 + 0.3
+    });
+}
+
+function roundedRect(x, y, w, h, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+}
+
+function text(value, x, y, size, color = "white") {
+    ctx.fillStyle = color;
+    ctx.font = `bold ${size}px Arial`;
+    ctx.textAlign = "center";
+    ctx.fillText(value, x, y);
+}
+
+function button(x, y, w, h, label, color, action) {
+    roundedRect(x, y + 5, w, h, 12, "#030711");
+    roundedRect(x, y, w, h, 12, color);
+
+    text(label, x + w / 2, y + h / 2 + 8, 22);
+
+    if (clicked(x, y, w, h)) {
+        action();
+    }
+}
+
+function clicked(x, y, w, h) {
+    if (!pointerDown) return false;
+
+    if (
+        pointerX >= x &&
+        pointerX <= x + w &&
+        pointerY >= y &&
+        pointerY <= y + h
+    ) {
+        pointerDown = false;
+        return true;
+    }
+
+    return false;
+}
+
+let pointerY = 0;
+
+canvas.addEventListener("pointerdown", e => {
+    const rect = canvas.getBoundingClientRect();
+
+    pointerX = (e.clientX - rect.left) * canvas.width / rect.width;
+    pointerY = (e.clientY - rect.top) * canvas.height / rect.height;
+
+    pointerDown = true;
+});
+
+canvas.addEventListener("pointermove", e => {
+    if (state !== "playing") return;
+
+    const rect = canvas.getBoundingClientRect();
+
+    pointerX = (e.clientX - rect.left) * canvas.width / rect.width;
+    pointerY = (e.clientY - rect.top) * canvas.height / rect.height;
+});
+
+window.addEventListener("keydown", e => {
+    keys[e.key.toLowerCase()] = true;
+
+    if (e.key === "Escape" && state === "playing") {
+        state = "menu";
+    }
+
+    if (e.key === " " && state === "gameover") {
+        startGame();
+    }
+});
+
+window.addEventListener("keyup", e => {
+    keys[e.key.toLowerCase()] = false;
+});
+
+uploadButton.onclick = () => upload.click();
+
+upload.onchange = () => {
+    const file = upload.files[0];
+
+    if (!file) return;
+
+    const image = new Image();
+
+    image.onload = () => {
+        playerImage = image;
+    };
+
+    image.src = URL.createObjectURL(file);
+};
+
+function background() {
+    ctx.fillStyle = "#080e20";
+    ctx.fillRect(0, 0, 1000, 650);
+
+    // Moving stars
+    for (let s of stars) {
+        s.y += s.speed;
+
+        if (s.y > 650) {
+            s.y = 0;
+            s.x = Math.random() * 1000;
+        }
+
+        ctx.fillStyle = "rgba(100,180,255,0.6)";
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Neon grid
+    ctx.strokeStyle = "rgba(0,180,255,0.09)";
+    ctx.lineWidth = 1;
+
+    for (let x = 0; x <= 1000; x += 50) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 650);
+        ctx.stroke();
+    }
+
+    for (let y = 0; y <= 650; y += 50) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(1000, y);
+        ctx.stroke();
+    }
+}
+
+function drawPlayer() {
+    // Glow
+    ctx.shadowBlur = 25;
+    ctx.shadowColor = player.color;
+
+    if (playerImage) {
+        ctx.drawImage(
+            playerImage,
+            player.x,
+            player.y,
+            player.size,
+            player.size
+        );
+    } else {
+        roundedRect(
+            player.x,
+            player.y,
+            player.size,
+            player.size,
+            7,
+            player.color
+        );
+
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.fillRect(
+            player.x + 7,
+            player.y + 6,
+            player.size - 14,
+            5
+        );
+    }
+
+    ctx.shadowBlur = 0;
+}
+
+function drawSaw(o) {
+    ctx.save();
+
+    ctx.translate(o.x, o.y);
+    ctx.rotate(o.rotation);
+
+    ctx.shadowBlur = 18;
+    ctx.shadowColor = "#ff3030";
+
+    ctx.fillStyle = "#ff3030";
+    ctx.beginPath();
+
+    for (let i = 0; i < 24; i++) {
+        let angle = i * Math.PI / 12;
+        let radius = i % 2 === 0 ? o.radius : o.radius * 0.72;
+
+        let x = Math.cos(angle) * radius;
+        let y = Math.sin(angle) * radius;
+
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+    }
+
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = "#222a3b";
+    ctx.beginPath();
+    ctx.arc(0, 0, o.radius * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ffaaaa";
+    ctx.beginPath();
+    ctx.arc(0, 0, o.radius * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function drawSpikes() {
+    for (let side of [0, 960]) {
+        for (let y = 0; y < 650; y += 45) {
+            ctx.fillStyle = "#ff3030";
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = "#ff0000";
+
+            ctx.beginPath();
+
+            if (side === 0) {
+                ctx.moveTo(0, y);
+                ctx.lineTo(30, y + 22);
+                ctx.lineTo(0, y + 45);
+            } else {
+                ctx.moveTo(1000, y);
+                ctx.lineTo(970, y + 22);
+                ctx.lineTo(1000, y + 45);
+            }
+
+            ctx.closePath();
+            ctx.fill();
+        }
+    }
+
+    ctx.shadowBlur = 0;
+}
+
+function spawnObstacle() {
+    let radius = mode === "Saw Rain" ? 27 : 23;
+
+    let x = 100 + Math.random() * 800;
+
+    obstacles.push({
+        x: x,
+        y: -50,
+        radius: radius,
+        speed: 3 + difficulty * 0.7,
+        rotation: 0,
+        spin: Math.random() > 0.5 ? 0.08 : -0.08,
+        drift: mode === "Zigzag" ? 2.5 : 0
+    });
+
+    if (mode === "Saw Rain" && Math.random() > 0.4) {
+        obstacles.push({
+            x: 100 + Math.random() * 800,
+            y: -150,
+            radius: 25,
+            speed: 4 + difficulty * 0.5,
+            rotation: 0,
+            spin: 0.1,
+            drift: 0
+        });
+    }
+}
+
+function createParticles() {
+    for (let i = 0; i < 3; i++) {
+        particles.push({
+            x: player.x + player.size / 2,
+            y: player.y + player.size / 2,
+            vx: (Math.random() - 0.5) * 4,
+            vy: Math.random() * 3,
+            life: 25
+        });
+    }
+}
+
+function updateParticles() {
+    for (let p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+
+        ctx.globalAlpha = p.life / 25;
+        ctx.fillStyle = player.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.globalAlpha = 1;
+    particles = particles.filter(p => p.life > 0);
+}
+
+function startGame() {
+    state = "playing";
+
+    score = 0;
+    frame = 0;
+    difficulty = 1;
+    shake = 0;
+
+    obstacles = [];
+    particles = [];
+
+    player.x = 480;
+    player.y = 520;
+
+    uploadButton.style.display = "none";
+}
+
+function endGame() {
+    state = "gameover";
+    shake = 15;
+
+    if (score > best) {
+        best = score;
+        localStorage.setItem("cubeDodgeBest", best);
+    }
+}
+
+function updateGame() {
+    frame++;
+
+    if (mode === "Speed Rush") {
+        difficulty = 1 + frame / 500;
+    } else {
+        difficulty = 1 + score / 20;
+    }
+
+    let speed = player.speed;
+
+    if (keys["arrowleft"] || keys["a"]) player.x -= speed;
+    if (keys["arrowright"] || keys["d"]) player.x += speed;
+
+    // Touchscreen controls: move towards finger
+    if (pointerDown && pointerY > 350) {
+        player.x += (pointerX - player.size / 2 - player.x) * 0.2;
+    }
+
+    if (mode === "Zigzag") {
+        player.x += Math.sin(frame * 0.045) * 2;
+    }
+
+    player.x = Math.max(35, Math.min(925, player.x));
+
+    if (mode === "Survival") {
+        score = Math.floor(frame / 60);
+    }
+
+    let spawnRate = mode === "Speed Rush" ? 38 :
+                    mode === "Saw Rain" ? 30 : 55;
+
+    if (mode === "Survival") spawnRate = 65;
+
+    if (frame % Math.max(15, Math.floor(spawnRate / difficulty)) === 0) {
+        spawnObstacle();
+    }
+
+    for (let o of obstacles) {
+        o.y += o.speed * difficulty;
+        o.x += Math.sin(frame * 0.03) * o.drift;
+        o.rotation += o.spin;
+
+        let dx = player.x + player.size / 2 - o.x;
+        let dy = player.y + player.size / 2 - o.y;
+        let distance = Math.sqrt(dx * dx + dy * dy);
+
+        if (distance < o.radius + player.size * 0.4) {
+            endGame();
+        }
+
+        if (!o.counted && o.y > 600) {
+            o.counted = true;
+
+            if (mode !== "Survival") score++;
+        }
+    }
+
+    obstacles = obstacles.filter(o => o.y < 720);
+
+    if (player.x < 38 || player.x > 922) {
+        endGame();
+    }
+
+    createParticles();
+    updateParticles();
+}
+
+function drawHUD() {
+    text("SCORE: " + score, 110, 42, 23);
+    text("BEST: " + best, 880, 42, 23);
+    text(mode.toUpperCase(), 500, 42, 20, "#00d9ff");
+}
+
+function drawMenu() {
+    background();
+
+    text("CUBE", 500, 145, 65, "#00e676");
+    text("DODGE", 500, 205, 65, "#ffffff");
+    text("DODGE THE SAWS TO SURVIVE", 500, 250, 19, "#8ba7c9");
+
+    button(375, 290, 250, 65, "PLAY", "#00a957", startGame);
+
+    text("CHOOSE GAMEMODE", 500, 405, 20, "#00d9ff");
+
+    const modes = [
+        "Classic",
+        "Zigzag",
+        "Saw Rain",
+        "Speed Rush",
+        "Survival"
+    ];
+
+    for (let i = 0; i < modes.length; i++) {
+        let x = 100 + i * 165;
+
+        let selected = mode === modes[i];
+
+        button(
+            x, 430, 145, 50,
+            modes[i],
+            selected ? "#007cba" : "#263650",
+            () => mode = modes[i]
+        );
+    }
+
+    text("PLAYER COLOUR", 500, 535, 18, "#8ba7c9");
+
+    for (let i = 0; i < colors.length; i++) {
+        let x = 260 + i * 65;
+
+        ctx.fillStyle = colors[i];
+        ctx.shadowBlur = player.color === colors[i] ? 20 : 0;
+        ctx.shadowColor = colors[i];
+
+        ctx.beginPath();
+        ctx.arc(x, 565, 19, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (player.color === colors[i]) {
+            ctx.strokeStyle = "white";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        }
+
+        ctx.shadowBlur = 0;
+
+        if (clicked(x - 23, 542, 46, 46)) {
+            player.color = colors[i];
+            playerImage = null;
+        }
+    }
+
+    button(
+        390, 600, 220, 38,
+        "CUSTOM PLAYER IMAGE",
+        "#263650",
+        () => upload.click()
+    );
+
+    text("Arrow keys / A and D / Touch screen", 500, 645, 14, "#758aa9");
+}
+
+function drawPlaying() {
+    background();
+    drawSpikes();
+
+    for (let o of obstacles) drawSaw(o);
+
+    drawPlayer();
+    drawHUD();
+
+    text("ESC = MENU", 500, 630, 14, "#758aa9");
+}
+
+function drawGameOver() {
+    background();
+    drawSpikes();
+
+    for (let o of obstacles) drawSaw(o);
+
+    drawPlayer();
+
+    ctx.fillStyle = "rgba(0,0,0,0.72)";
+    ctx.fillRect(0, 0, 1000, 650);
+
+    text("GAME OVER", 500, 230, 65, "#ff3030");
+    text("SCORE: " + score, 500, 305, 30);
+    text("BEST: " + best, 500, 350, 22, "#00d9ff");
+
+    button(350, 400, 300, 65, "PLAY AGAIN", "#00a957", startGame);
+
+    button(
+        375, 490, 250, 55,
+        "MAIN MENU",
+        "#263650",
+        () => state = "menu"
+    );
+
+    text("Press SPACE to restart", 500, 585, 17, "#8ba7c9");
+}
+
+function loop() {
+    if (shake > 0) {
+        shake *= 0.8;
+    }
+
+    ctx.save();
+
+    if (shake > 1) {
+        ctx.translate(
+            (Math.random() - 0.5) * shake,
+            (Math.random() - 0.5) * shake
+        );
+    }
+
+    if (state === "menu") {
+        drawMenu();
+        uploadButton.style.display = "none";
+    }
+
+    if (state === "playing") {
+        updateGame();
+        drawPlaying();
+    }
+
+    if (state === "gameover") {
+        drawGameOver();
+    }
+
+    ctx.restore();
+
+    pointerDown = false;
+
+    requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
