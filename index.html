@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Cube Dodge</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#050914;color:white;font-family:Arial,sans-serif;text-align:center;overflow:hidden}
+#game{display:block;width:min(100vw,1000px);height:min(100vh,650px);margin:auto;background:#080e20;touch-action:none}
+#upload{display:none}
+#uploadButton{display:none}
+#accountPanel{display:none;position:fixed;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,390px);padding:22px;background:#101b30;border:1px solid #416080;border-radius:18px;box-shadow:0 15px 60px #000b;text-align:left}
+#accountPanel h2{margin:0 0 8px;text-align:center;color:#00e6a0}
+#accountPanel p{font-size:13px;line-height:1.4;color:#b8c9df}
+#accountPanel input{width:100%;padding:13px;margin:7px 0;background:#071020;border:1px solid #49627f;border-radius:9px;color:white;font-size:16px}
+#accountPanel button{padding:11px 14px;margin:6px 3px 0 0;border:0;border-radius:9px;color:white;background:#087e52;font-weight:bold;font-size:14px}
+#accountPanel button.secondary{background:#30445f}
+#accountPanel button.danger{background:#8c3038}
+#accountStatus{min-height:34px;color:#9dd9ff;font-size:13px}
+#accountButtons{display:flex;flex-wrap:wrap;justify-content:center}
+</style>
+<!-- Supabase provides secure email/password authentication and cloud storage. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<canvas id="game" width="1000" height="650"></canvas>
+<input type="file" id="upload" accept="image/*">
+<div id="accountPanel">
+  <h2>Cube Dodge Account</h2>
+  <p id="accountDescription">Create an account or sign in to sync your scores and game progress between devices.</p>
+  <input id="emailInput" type="email" autocomplete="email" placeholder="Email address">
+  <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Password (at least 6 characters)">
+  <div id="accountButtons">
+    <button id="signUpButton">Create account</button>
+    <button id="signInButton">Sign in</button>
+    <button id="signOutButton" class="danger" style="display:none">Sign out</button>
+    <button id="closeAccountButton" class="secondary">Close</button>
+  </div>
+  <p id="accountStatus"></p>
+</div>
+
+<script>
+// 1) Create a free project at https://supabase.com.
+// 2) In Project Settings > API, copy the Project URL and anon/public key below.
+// 3) Run the SQL supplied with this file in Supabase SQL Editor.
+const SUPABASE_URL = "https://kutskuzmaxitjqormqzi.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_J_aKcn0lzHIfIdq7EG9Lxg_AjN4ZUpr";
+const supabaseReady = !!(window.supabase && SUPABASE_URL.startsWith("https://") &&
+  !SUPABASE_URL.includes("PASTE_") && !SUPABASE_ANON_KEY.includes("PASTE_"));
+const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const upload=document.getElementById("upload");
+const accountPanel=document.getElementById("accountPanel");
+const emailInput=document.getElementById("emailInput");
+const passwordInput=document.getElementById("passwordInput");
+const accountStatus=document.getElementById("accountStatus");
+const signUpButton=document.getElementById("signUpButton");
+const signInButton=document.getElementById("signInButton");
+const signOutButton=document.getElementById("signOutButton");
+
+let state="menu",mode="Classic",user=null;
+let player={x:480,y:520,size:40,speed:7,color:"#00e676"};
+let playerImage=null,obstacles=[],particles=[],stars=[];
+let score=0,lives=3,hitCooldown=0,frame=0,difficulty=1,shake=0;
+let level=1,bestLevel=1,levelUpTimer=0,coins=0,fallingCoins=[];
+let shopItems=[{name:"Ocean Blue",color:"#00cfff",price:0},{name:"Ruby Red",color:"#ff3030",price:10},{name:"Sunshine",color:"#ffcc00",price:15},{name:"Royal Purple",color:"#d65cff",price:20},{name:"Hot Pink",color:"#ff55b8",price:25},{name:"Orange Glow",color:"#ff7800",price:30}];
+let ownedSkins=["#00e676","#00cfff"],shopMessage="Choose a skin to buy or equip.";
+let keys={},pointerPressed=false,pointerActive=false,pointerX=0,pointerY=0;
+let totalGames=0;
+const modeNames=["Classic","Zigzag","Saw Rain","Speed Rush","Survival"];
+const modeBest={Classic:0,Zigzag:0,"Saw Rain":0,"Speed Rush":0,Survival:0};
+const colors=["#00e676","#00cfff","#ff3030","#ffcc00","#d65cff","#ffffff","#ff7800","#ff55b8"];
+const localKey="cubeDodgeProgressV2";
+
+for(let i=0;i<100;i++)stars.push({x:Math.random()*1000,y:Math.random()*650,size:Math.random()*2+.5,speed:Math.random()*1.5+.3});
+
+function loadLocalProgress(){
+  try{
+    const d=JSON.parse(localStorage.getItem(localKey)||"{}");
+    if(d.modeBest)for(const m of modeNames)modeBest[m]=Number(d.modeBest[m]||0);
+    totalGames=Number(d.totalGames||0);
+    coins=Math.max(0,Number(d.coins||0));
+    bestLevel=Math.max(1,Number(d.bestLevel||1));
+    if(Array.isArray(d.ownedSkins))ownedSkins=d.ownedSkins;
+    if(d.color)player.color=d.color;
+  }catch(e){}
+  updateBestDisplay();
+}
+function saveLocalProgress(){
+  localStorage.setItem(localKey,JSON.stringify({modeBest,totalGames,color:player.color,coins,bestLevel,ownedSkins}));
+}
+function updateBestDisplay(){best=Math.max(0,...Object.values(modeBest));}
+let best=0;
+loadLocalProgress();
+
+function setAccountStatus(message){accountStatus.textContent=message;}
+function openAccount(){
+  accountPanel.style.display="block";
+  if(!supabaseReady)setAccountStatus("Online accounts are not configured yet. Add your Supabase URL and anon key in this file. Local progress still saves on this device.");
+  else if(user)setAccountStatus("Signed in as "+user.email);
+  else setAccountStatus("Create an account or sign in.");
+  updateAccountPanel();
+}
+function closeAccount(){accountPanel.style.display="none";}
+function updateAccountPanel(){
+  signUpButton.style.display=user?"none":"inline-block";
+  signInButton.style.display=user?"none":"inline-block";
+  signOutButton.style.display=user?"inline-block":"none";
+  document.getElementById("accountDescription").textContent=user?
+    "Signed in as "+user.email+". Your best scores and progress sync to your account.":
+    "Create an account or sign in to sync your scores and game progress between devices.";
+}
+async function loadCloudProgress(){
+  if(!db||!user)return;
+  const {data,error}=await db.from("cube_dodge_progress").select("*").eq("user_id",user.id).maybeSingle();
+  if(error){setAccountStatus("Could not load cloud save: "+error.message);return;}
+  if(data){
+    if(data.mode_best)for(const m of modeNames)modeBest[m]=Math.max(modeBest[m],Number(data.mode_best[m]||0));
+    totalGames=Math.max(totalGames,Number(data.total_games||0));
+    if(data.player_color)player.color=data.player_color;
+    saveLocalProgress();updateBestDisplay();
+  }else await saveProgress();
+  setAccountStatus("Cloud progress loaded for "+user.email);
+}
+async function saveProgress(){
+  saveLocalProgress();
+  if(!db||!user)return;
+  const row={user_id:user.id,mode_best:modeBest,total_games:totalGames,player_color:player.color,updated_at:new Date().toISOString()};
+  const {error}=await db.from("cube_dodge_progress").upsert(row,{onConflict:"user_id"});
+  if(error)console.error("Cloud save failed:",error.message);
+}
+async function refreshSession(){
+  if(!db)return;
+  const {data}=await db.auth.getSession();
+  user=data.session?.user||null;
+  updateAccountPanel();
+  if(user)await loadCloudProgress();
+}
+signUpButton.onclick=async()=>{
+  if(!db){setAccountStatus("First add your Supabase URL and anon key in the HTML file.");return;}
+  const email=emailInput.value.trim(),password=passwordInput.value;
+  if(!email||password.length<6){setAccountStatus("Enter a valid email and a password with at least 6 characters.");return;}
+  setAccountStatus("Creating account...");
+  const {data,error}=await db.auth.signUp({email,password});
+  if(error){setAccountStatus(error.message);return;}
+  user=data.user||null;
+  updateAccountPanel();
+  if(data.session){await loadCloudProgress();setAccountStatus("Account created and signed in!");}
+  else setAccountStatus("Account created. Check your email for a confirmation link, then sign in.");
+};
+signInButton.onclick=async()=>{
+  if(!db){setAccountStatus("First add your Supabase URL and anon key in the HTML file.");return;}
+  const email=emailInput.value.trim(),password=passwordInput.value;
+  setAccountStatus("Signing in...");
+  const {data,error}=await db.auth.signInWithPassword({email,password});
+  if(error){setAccountStatus(error.message);return;}
+  user=data.user;updateAccountPanel();await loadCloudProgress();setAccountStatus("Signed in. Cloud progress is ready.");
+};
+signOutButton.onclick=async()=>{
+  if(db)await db.auth.signOut();
+  user=null;updateAccountPanel();setAccountStatus("Signed out. This device's local progress is still saved.");
+};
+document.getElementById("closeAccountButton").onclick=closeAccount;
+if(db){db.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;updateAccountPanel();});refreshSession();}
+
+function roundedRect(x,y,w,h,r,color){
+  ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
+}
+function text(value,x,y,size,color="white"){
+  ctx.fillStyle=color;ctx.font=`bold ${size}px Arial`;ctx.textAlign="center";ctx.fillText(value,x,y);
+}
+function button(x,y,w,h,label,color,action){
+  roundedRect(x,y+5,w,h,12,"#030711");roundedRect(x,y,w,h,12,color);
+  text(label,x+w/2,y+h/2+8,22);
+  if(clicked(x,y,w,h))action();
+}
+function clicked(x,y,w,h){
+  if(!pointerPressed)return false;
+  if(pointerX>=x&&pointerX<=x+w&&pointerY>=y&&pointerY<=y+h){pointerPressed=false;return true;}
+  return false;
+}
+canvas.addEventListener("pointerdown",e=>{
+  const r=canvas.getBoundingClientRect();
+  pointerX=(e.clientX-r.left)*canvas.width/r.width;
+  pointerY=(e.clientY-r.top)*canvas.height/r.height;
+  pointerPressed=true;pointerActive=true;
+});
+canvas.addEventListener("pointermove",e=>{
+  const r=canvas.getBoundingClientRect();
+  pointerX=(e.clientX-r.left)*canvas.width/r.width;
+  pointerY=(e.clientY-r.top)*canvas.height/r.height;
+});
+window.addEventListener("pointerup",()=>pointerActive=false);
+window.addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+  if(e.key==="Escape"&&state==="playing")state="menu";
+  if(e.key===" "&&state==="gameover")startGame();
+});
+window.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+upload.onchange=()=>{
+  const file=upload.files[0];if(!file)return;
+  const image=new Image();
+  image.onload=()=>{playerImage=image;};
+  image.src=URL.createObjectURL(file);
+};
+
+function background(){
+  ctx.fillStyle="#080e20";ctx.fillRect(0,0,1000,650);
+  for(const s of stars){
+    s.y+=s.speed;if(s.y>650){s.y=0;s.x=Math.random()*1000;}
+    ctx.fillStyle="rgba(100,180,255,0.6)";ctx.beginPath();ctx.arc(s.x,s.y,s.size,0,Math.PI*2);ctx.fill();
+  }
+  ctx.strokeStyle="rgba(0,180,255,0.09)";ctx.lineWidth=1;
+  for(let x=0;x<=1000;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,650);ctx.stroke();}
+  for(let y=0;y<=650;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(1000,y);ctx.stroke();}
+}
+function drawPlayer(){
+  if(hitCooldown>0&&Math.floor(hitCooldown/6)%2===0)return;
+  ctx.shadowBlur=25;ctx.shadowColor=player.color;
+  if(playerImage)ctx.drawImage(playerImage,player.x,player.y,player.size,player.size);
+  else{
+    roundedRect(player.x,player.y,player.size,player.size,7,player.color);
+    ctx.fillStyle="rgba(255,255,255,0.35)";ctx.fillRect(player.x+7,player.y+6,player.size-14,5);
+  }
+  ctx.shadowBlur=0;
+}
+function drawSaw(o){
+  ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.rotation);ctx.shadowBlur=18;ctx.shadowColor="#ff3030";ctx.fillStyle="#ff3030";ctx.beginPath();
+  for(let i=0;i<24;i++){const a=i*Math.PI/12,r=i%2===0?o.radius:o.radius*.72,x=Math.cos(a)*r,y=Math.sin(a)*r;if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}
+  ctx.closePath();ctx.fill();ctx.shadowBlur=0;ctx.fillStyle="#222a3b";ctx.beginPath();ctx.arc(0,0,o.radius*.55,0,Math.PI*2);ctx.fill();ctx.fillStyle="#ffaaaa";ctx.beginPath();ctx.arc(0,0,o.radius*.17,0,Math.PI*2);ctx.fill();ctx.restore();
+}
+function drawSpikes(){
+  for(const side of [0,960])for(let y=0;y<650;y+=45){
+    ctx.fillStyle="#ff3030";ctx.shadowBlur=12;ctx.shadowColor="#ff0000";ctx.beginPath();
+    if(side===0){ctx.moveTo(0,y);ctx.lineTo(30,y+22);ctx.lineTo(0,y+45);}
+    else{ctx.moveTo(1000,y);ctx.lineTo(970,y+22);ctx.lineTo(1000,y+45);}
+    ctx.closePath();ctx.fill();
+  }
+  ctx.shadowBlur=0;
+}
+function spawnObstacle(){
+  const radius=mode==="Saw Rain"?27:23;
+  // Spawn across almost the full play area, including near the side spikes.
+  const x=30+Math.random()*940;
+  obstacles.push({
+    x,y:-50,radius,
+    speed:Math.min(12,3+difficulty*.35),
+    rotation:0,
+    spin:Math.random()>.5?.08:-.08,
+    drift:mode==="Zigzag"?2.5:0,
+    hit:false
+  });
+  if(mode==="Saw Rain"&&Math.random()>.4){
+    obstacles.push({
+      x:30+Math.random()*940,y:-150,radius:25,
+      speed:Math.min(12,4+difficulty*.3),
+      rotation:0,spin:.1,drift:0,hit:false
+    });
+  }
+}
+function createParticles(){
+  for(let i=0;i<3;i++)particles.push({x:player.x+player.size/2,y:player.y+player.size/2,vx:(Math.random()-.5)*4,vy:Math.random()*3,life:25});
+}
+function updateParticles(){
+  for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.life--;ctx.globalAlpha=p.life/25;ctx.fillStyle=player.color;ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fill();}
+  ctx.globalAlpha=1;particles=particles.filter(p=>p.life>0);
+}
+function loseLife(){
+  if(hitCooldown>0||state!=="playing")return;
+  lives--;hitCooldown=85;shake=12;
+  if(lives<=0){lives=0;endGame();return;}
+  // Brief protection after a hit; move back into the safe centre.
+  player.x=Math.max(80,Math.min(880,player.x));
+}
+function startGame(){
+  state="playing";score=0;frame=0;difficulty=1;shake=0;
+  level=1;levelUpTimer=0;fallingCoins=[];
+  lives=mode==="Survival"?1:3;hitCooldown=0;obstacles=[];particles=[];
+  player.x=480;player.y=520;
+}
+function endGame(){
+  if(state==="gameover")return;
+  state="gameover";shake=15;totalGames++;
+  bestLevel=Math.max(bestLevel,level);
+  if(score>modeBest[mode])modeBest[mode]=score;
+  updateBestDisplay();saveProgress();
+}
+function updateGame(){
+  frame++;if(hitCooldown>0)hitCooldown--;
+  difficulty=1+(level-1)*0.22+(mode==="Speed Rush"?frame/1200:score/180);
+  if(levelUpTimer>0)levelUpTimer--;
+  const speed=player.speed;
+  if(keys["arrowleft"]||keys["a"])player.x-=speed;
+  if(keys["arrowright"]||keys["d"])player.x+=speed;
+  if(pointerActive&&pointerY>350)player.x+=(pointerX-player.size/2-player.x)*.2;
+  if(mode==="Zigzag")player.x+=Math.sin(frame*.045)*2;
+  if(player.x<35||player.x>925){player.x=Math.max(35,Math.min(925,player.x));loseLife();}
+  if(mode==="Survival")score=Math.floor(frame/60);
+  while(score>=level*10){level++;levelUpTimer=150;bestLevel=Math.max(bestLevel,level);saveProgress();}
+  const spawnRate=mode==="Speed Rush"?42:mode==="Saw Rain"?34:mode==="Survival"?68:60;
+  if(frame%Math.max(14,Math.floor(spawnRate/Math.sqrt(difficulty)))===0)spawnObstacle();
+  if(frame%Math.max(70,180-Math.min(90,level*5))===0)fallingCoins.push({x:90+Math.random()*820,y:-25,r:13,spin:0});
+  for(const c of fallingCoins){c.y+=2.8+difficulty*.22;c.spin+=.12;if(Math.hypot(player.x+player.size/2-c.x,player.y+player.size/2-c.y)<c.r+player.size*.45){c.collected=true;coins++;saveProgress();}}
+  fallingCoins=fallingCoins.filter(c=>c.y<690&&!c.collected);
+  for(const o of obstacles){
+    o.y+=o.speed;o.x+=Math.sin(frame*.03)*o.drift;o.rotation+=o.spin;
+    const dx=player.x+player.size/2-o.x,dy=player.y+player.size/2-o.y;
+    if(!o.hit&&Math.hypot(dx,dy)<o.radius+player.size*.4){o.hit=true;loseLife();}
+    if(!o.counted&&o.y>600){o.counted=true;if(mode!=="Survival")score++;}
+  }
+  obstacles=obstacles.filter(o=>o.y<720);
+  createParticles();updateParticles();
+}
+function drawHUD(){
+  text("SCORE: "+score,115,42,23);text("BEST: "+modeBest[mode],875,42,23);
+  text(mode.toUpperCase(),500,42,20,"#00d9ff");
+  text("LEVEL "+level,500,68,17,"#ffd84a");
+  text("🪙 "+coins,870,78,20,"#ffd84a");
+  for(const c of fallingCoins){ctx.save();ctx.translate(c.x,c.y);ctx.rotate(c.spin);ctx.shadowBlur=18;ctx.shadowColor="#ffd84a";ctx.fillStyle="#ffcf33";ctx.beginPath();ctx.arc(0,0,c.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle="#fff1a6";ctx.lineWidth=3;ctx.stroke();ctx.fillStyle="#8b5a00";ctx.font="bold 15px Arial";ctx.textAlign="center";ctx.fillText("$",0,5);ctx.restore();}
+  if(levelUpTimer>0){ctx.fillStyle=`rgba(255,210,60,${Math.min(1,levelUpTimer/35)})`;ctx.font="bold 48px Arial";ctx.textAlign="center";ctx.fillText("LEVEL "+level+"!",500,220);}
+  text("LIVES",500,82,15,"#b8c9df");
+  for(let i=0;i<(mode==="Survival"?1:3);i++){
+    ctx.fillStyle=i<lives?"#ff4058":"#465064";
+    const x=460+i*40;ctx.beginPath();ctx.arc(x,108,9,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(x+10,108,9,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.moveTo(x-9,112);ctx.lineTo(x+10,130);ctx.lineTo(x+19,112);ctx.closePath();ctx.fill();
+  }
+}
+function drawMenu(){
+  background();text("CUBE",500,125,65,"#00e676");text("DODGE",500,185,65);
+  text("DODGE THE SAWS TO SURVIVE",500,225,19,"#8ba7c9");
+  button(375,255,250,62,"PLAY","#00a957",startGame);
+  button(275,330,210,45,"ACCOUNT","#294e70",openAccount);
+  button(515,330,210,45,"🛒 SHOP","#7650a8",()=>state="shop");
+  text("COINS: "+coins+"     BEST LEVEL: "+bestLevel,500,385,17,"#ffd84a");
+  text("CHOOSE GAMEMODE",500,420,20,"#00d9ff");
+  for(let i=0;i<modeNames.length;i++){
+    const x=100+i*165,selected=mode===modeNames[i];
+    button(x,438,145,45,modeNames[i],selected?"#007cba":"#263650",()=>mode=modeNames[i]);
+  }
+  text("PLAYER COLOUR",500,510,18,"#8ba7c9");
+  for(let i=0;i<colors.length;i++){
+    const x=260+i*65,owned=ownedSkins.includes(colors[i]);ctx.fillStyle=owned?colors[i]:"#39445a";ctx.shadowBlur=owned&&player.color===colors[i]?20:0;ctx.shadowColor=colors[i];
+    ctx.beginPath();ctx.arc(x,540,19,0,Math.PI*2);ctx.fill();
+    if(owned&&player.color===colors[i]){ctx.strokeStyle="white";ctx.lineWidth=3;ctx.stroke();}
+    if(!owned)text("🔒",x,546,17,"#ffffff");
+    ctx.shadowBlur=0;if(owned&&clicked(x-23,517,46,46)){player.color=colors[i];playerImage=null;saveProgress();}
+  }
+  button(390,585,220,38,"CUSTOM PLAYER IMAGE","#263650",()=>upload.click());
+  text("Arrow keys / A and D / Touch screen",500,638,14,"#758aa9");
+}
+function drawShop(){
+  background();
+  text("CUBE DODGE SHOP",500,85,48,"#d65cff");
+  text("YOUR COINS: "+coins,500,130,25,"#ffd84a");
+  text(shopMessage,500,170,17,"#b8c9df");
+  for(let i=0;i<shopItems.length;i++){
+    const item=shopItems[i],col=i%3,row=Math.floor(i/3),x=80+col*310,y=210+row*155;
+    roundedRect(x,y,260,125,15,"#14233b");
+    ctx.shadowBlur=22;ctx.shadowColor=item.color;roundedRect(x+22,y+30,55,55,10,item.color);ctx.shadowBlur=0;
+    text(item.name,x+155,y+48,19,"white");
+    const owned=ownedSkins.includes(item.color),equipped=player.color===item.color;
+    const label=equipped?"EQUIPPED":owned?"EQUIP":item.price+" COINS";
+    button(x+82,y+65,155,42,label,equipped?"#42617a":owned?"#087e52":"#7650a8",()=>{
+      if(owned){player.color=item.color;playerImage=null;shopMessage=item.name+" equipped!";saveProgress();}
+      else if(coins>=item.price){coins-=item.price;ownedSkins.push(item.color);player.color=item.color;playerImage=null;shopMessage="You bought "+item.name+"!";saveProgress();}
+      else shopMessage="Not enough coins. Collect more during a game.";
+    });
+  }
+  button(390,555,220,55,"BACK TO MENU","#263650",()=>{state="menu";saveProgress();});
+  text("Coins and purchases are saved on this device.",500,630,14,"#8ba7c9");
+}
+function drawPlaying(){
+  background();drawSpikes();for(const o of obstacles)drawSaw(o);drawPlayer();drawHUD();text("ESC = MENU",500,630,14,"#758aa9");
+}
+function drawGameOver(){
+  background();drawSpikes();for(const o of obstacles)drawSaw(o);drawPlayer();
+  ctx.fillStyle="rgba(0,0,0,.72)";ctx.fillRect(0,0,1000,650);
+  text("GAME OVER",500,205,65,"#ff3030");text("SCORE: "+score,500,275,30);
+  text("BEST: "+modeBest[mode],500,315,22,"#00d9ff");
+  text("LEVEL REACHED: "+level+"     COINS: "+coins,500,380,20,"#ffd84a");
+  text("LIVES LEFT: "+lives,500,350,18);
+  button(350,390,300,60,"PLAY AGAIN","#00a957",startGame);
+  button(375,475,250,52,"MAIN MENU","#263650",()=>state="menu");
+  text("Press SPACE to restart",500,575,17,"#8ba7c9");
+}
+function loop(){
+  if(shake>0)shake*=.8;ctx.save();
+  if(shake>1)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  if(state==="menu")drawMenu();
+  if(state==="shop")drawShop();
+  if(state==="playing"){updateGame();drawPlaying();}
+  if(state==="gameover")drawGameOver();
+  ctx.restore();pointerPressed=false;requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
